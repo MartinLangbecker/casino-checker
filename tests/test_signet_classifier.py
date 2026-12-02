@@ -1,6 +1,7 @@
-"""Tests for the pixel-based signet classifier."""
+"""Tests for the template-based signet classifier."""
 import os
 import sys
+from io import BytesIO
 
 import numpy as np
 import pytest
@@ -15,21 +16,27 @@ def template_image(name):
     return Image.open(TEMPLATE_DIR / TEMPLATE_FILES[name]).convert('RGB')
 
 
-def test_fisch_krebstiere_template_is_recognized():
-    assert classify_signet(template_image('FISCH+KREBSTIERE')) == 'FISCH+KREBSTIERE'
+@pytest.mark.parametrize('name', sorted(TEMPLATE_FILES))
+def test_every_template_file_exists(name):
+    assert (TEMPLATE_DIR / TEMPLATE_FILES[name]).exists()
 
 
-def test_fisch_krebstiere_survives_jpeg_recompression():
-    from io import BytesIO
+@pytest.mark.parametrize('name', sorted(TEMPLATE_FILES))
+def test_template_is_recognized(name):
+    assert classify_signet(template_image(name)) == name
+
+
+@pytest.mark.parametrize('name', sorted(TEMPLATE_FILES))
+def test_template_survives_jpeg_recompression(name):
     buffer = BytesIO()
-    template_image('FISCH+KREBSTIERE').save(buffer, 'JPEG', quality=40)
-    assert classify_signet(buffer.getvalue()) == 'FISCH+KREBSTIERE'
+    template_image(name).save(buffer, 'JPEG', quality=40)
+    assert classify_signet(buffer.getvalue()) == name
 
 
-def test_red_filled_icon_is_not_fisch_krebstiere():
+def test_red_filled_icon_is_unknown():
     pixels = np.full((60, 70, 3), 255, dtype=np.uint8)
     pixels[10:50, 5:65] = (200, 40, 40)
-    assert classify_signet(Image.fromarray(pixels)) == 'SCHWEIN+RIND'
+    assert classify_signet(Image.fromarray(pixels)).startswith('UNKNOWN')
 
 
 def test_blank_image_is_spacer():
@@ -42,8 +49,3 @@ def test_oversized_image_is_logo():
 
 def test_undecodable_bytes_are_unknown():
     assert classify_signet(b'not an image') == 'UNKNOWN'
-
-
-@pytest.mark.parametrize('name', ['SCHWEIN+GEFLÜGEL', 'RIND+GEFLÜGEL', 'LAMM'])
-def test_other_templates_are_recognized(name):
-    assert classify_signet(template_image(name)) == name
