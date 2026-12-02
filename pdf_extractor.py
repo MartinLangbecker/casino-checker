@@ -166,7 +166,9 @@ def _collect_signets(page, grid, image_data_dict):
             if badge_name not in image_data_dict:
                 continue
             signet_type = classify_signet(image_data_dict[badge_name])
-            if signet_type in ('SPACER', 'LOGO', 'UNKNOWN'):
+            # Unrecognized secondary badges (e.g. the legacy red cutlery symbol)
+            # carry no diet information and are ignored.
+            if signet_type in ('SPACER', 'LOGO') or signet_type.startswith('UNKNOWN'):
                 continue
             row = grid.nearest_row(day, badge_y)
             if row is not None:
