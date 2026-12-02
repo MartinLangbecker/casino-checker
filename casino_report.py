@@ -25,7 +25,7 @@ sys.stdout.reconfigure(encoding='utf-8')
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # Single source of truth for signet order and confidence icons.
-from constants import CONFIDENCE_ICONS, SIGNET_ORDER  # noqa: E402
+from constants import CONFIDENCE_ICONS, MEAT_FISH_SIGNETS, SIGNET_ORDER  # noqa: E402
 
 FINDINGS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'findings')
 
@@ -121,7 +121,7 @@ def print_overview(weeks, quiet=False, casino_filter=None):
 
     print()
     total_meat = sum(stats['by_signet'].get(signet, {}).get('count', 0)
-                     for signet in ['SCHWEIN', 'SCHWEIN+RIND', 'RIND', 'GEFLÜGEL', 'FISCH'])
+                     for signet in MEAT_FISH_SIGNETS)
     total_plant = sum(stats['by_signet'].get(signet, {}).get('count', 0)
                       for signet in ['VEGAN', 'VEGETARISCH'])
     print(f'  Pflanzlich: {total_plant} ({total_plant / stats["dishes"]:.1%})  |  Tierisch: {total_meat} ({total_meat / stats["dishes"]:.1%})')

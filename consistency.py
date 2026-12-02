@@ -10,11 +10,14 @@ Public API:
 import re
 
 from constants import (
+    COMBINED_SIGNET_KEYWORDS,
     DAIRY_ADDITIVES,
     DAIRY_ALLERGENS,
     EGG_ALLERGENS,
     FISCH_KEYWORDS,
     GEFLÜGEL_KEYWORDS,
+    KREBSTIERE_KEYWORDS,
+    LAMM_KEYWORDS,
     MARINE_ALLERGENS,
     MEAT_FISH_SIGNETS,
     RIND_KEYWORDS,
@@ -22,9 +25,11 @@ from constants import (
     SIGNET_KEYWORDS,
     VEGAN_CONFLICTS,
     WAX_ADDITIVE,
+    WILDFLEISCH_KEYWORDS,
 )
 
-ALL_MEAT_FISH_KEYWORDS = SCHWEIN_KEYWORDS + RIND_KEYWORDS + GEFLÜGEL_KEYWORDS + FISCH_KEYWORDS
+ALL_MEAT_FISH_KEYWORDS = (SCHWEIN_KEYWORDS + RIND_KEYWORDS + GEFLÜGEL_KEYWORDS + FISCH_KEYWORDS
+                          + KREBSTIERE_KEYWORDS + WILDFLEISCH_KEYWORDS + LAMM_KEYWORDS)
 
 _VEGAN_PREFIX_RE = re.compile(r'\b(?:vegane?[rsn]?|vegetarisch(?:e[rsn]?)?)\b', re.IGNORECASE)
 
@@ -32,7 +37,8 @@ _VEGAN_PREFIX_RE = re.compile(r'\b(?:vegane?[rsn]?|vegetarisch(?:e[rsn]?)?)\b', 
 def signet_for_keyword(dish_lower):
     """Return the signet whose keyword list first matches the dish, else None.
 
-    Priority follows SIGNET_KEYWORDS insertion order (SCHWEIN, GEFLÜGEL, FISCH, RIND).
+    Priority follows SIGNET_KEYWORDS insertion order (SCHWEIN, GEFLÜGEL, FISCH,
+    KREBSTIERE, WILDFLEISCH, LAMM, RIND).
     """
     for signet, keywords in SIGNET_KEYWORDS.items():
         if any(keyword in dish_lower for keyword in keywords):
@@ -68,7 +74,8 @@ def _allergen_conflicts(allergene_set):
         conflicts.append(('egg', egg, 'VEGETARISCH'))
     marine = allergene_set & MARINE_ALLERGENS
     if marine:
-        conflicts.append(('marine', marine, 'FISCH'))
+        suggested = 'KREBSTIERE' if marine <= {'b', 'n'} else 'FISCH'
+        conflicts.append(('marine', marine, suggested))
     return conflicts
 
 
@@ -132,9 +139,10 @@ def check_consistency(dish_record):
         elif signet in ('SCHWEIN', 'SCHWEIN+RIND'):
             has_schwein_rind = any(keyword in dish for keyword in SCHWEIN_KEYWORDS + RIND_KEYWORDS)
             if not has_schwein_rind:
-                other_keywords = [keyword for keyword in GEFLÜGEL_KEYWORDS + FISCH_KEYWORDS if keyword in dish]
+                other_keywords = [keyword for keyword in GEFLÜGEL_KEYWORDS + FISCH_KEYWORDS
+                                  + KREBSTIERE_KEYWORDS + WILDFLEISCH_KEYWORDS if keyword in dish]
                 if other_keywords:
-                    suggested = 'GEFLÜGEL' if other_keywords[0] in GEFLÜGEL_KEYWORDS else 'FISCH'
+                    suggested = signet_for_keyword(other_keywords[0])
                     add_finding('signet_keyword_conflict', 'medium',
                         f"{signet}-Signet, aber '{other_keywords[0]}' im Gericht",
                         {'action': 'change_signet', 'suggested_signet': suggested,
@@ -153,18 +161,83 @@ def check_consistency(dish_record):
                         f"GEFLÜGEL-Signet auf {dish_record['category']}",
                         {'action': 'verify_signet',
                          'reason': f"Kategorie '{dish_record['category']}' passt nicht zu GEFLÜGEL-Signet"})
-                elif any(keyword in dish for keyword in FISCH_KEYWORDS) and not is_multi_option:
+                elif any(keyword in dish for keyword in FISCH_KEYWORDS + KREBSTIERE_KEYWORDS) and not is_multi_option:
+                    suggested = 'KREBSTIERE' if any(k in dish for k in KREBSTIERE_KEYWORDS) else 'FISCH'
                     add_finding('signet_keyword_conflict', 'medium',
                         "GEFLÜGEL-Signet, aber Fisch im Gericht",
-                        {'action': 'change_signet', 'suggested_signet': 'FISCH',
-                         'reason': "Fisch in Beschreibung → FISCH-Signet passender"})
+                        {'action': 'change_signet', 'suggested_signet': suggested,
+                         'reason': f"Fisch/Meeresfrucht in Beschreibung → {suggested}-Signet passender"})
 
         elif signet == 'FISCH':
             if not any(keyword in dish for keyword in FISCH_KEYWORDS):
-                add_finding('signet_keyword_conflict', 'low',
-                    "FISCH-Signet, aber kein Fisch in Beschreibung",
-                    {'action': 'verify_signet',
-                     'reason': "Kein Fisch-Keyword gefunden → Signet oder Beschreibung prüfen"})
+                if any(keyword in dish for keyword in KREBSTIERE_KEYWORDS) and not is_multi_option:
+                    add_finding('signet_keyword_conflict', 'medium',
+                        "FISCH-Signet, aber Krebs-/Weichtier im Gericht",
+                        {'action': 'change_signet', 'suggested_signet': 'KREBSTIERE',
+                         'reason': "Krebs-/Weichtier in Beschreibung → KREBSTIERE-Signet passender"})
+                else:
+                    add_finding('signet_keyword_conflict', 'low',
+                        "FISCH-Signet, aber kein Fisch in Beschreibung",
+                        {'action': 'verify_signet',
+                         'reason': "Kein Fisch-Keyword gefunden → Signet oder Beschreibung prüfen"})
+
+        elif signet in COMBINED_SIGNET_KEYWORDS:
+            groups = COMBINED_SIGNET_KEYWORDS[signet]
+            if not any(keyword in dish for group in groups for keyword in group):
+                if 'vegetar' in category or 'vegan' in category:
+                    add_finding('signet_category_conflict', 'medium',
+                        f"{signet}-Signet auf {dish_record['category']}",
+                        {'action': 'verify_signet',
+                         'reason': f"Kategorie '{dish_record['category']}' passt nicht zu {signet}-Signet"})
+                else:
+                    add_finding('signet_keyword_conflict', 'low',
+                        f"{signet}-Signet, aber keines der beiden Produkte in Beschreibung",
+                        {'action': 'verify_signet',
+                         'reason': "Kein passendes Keyword gefunden → Signet oder Beschreibung prüfen"})
+
+        elif signet == 'LAMM':
+            if not any(keyword in dish for keyword in LAMM_KEYWORDS):
+                if 'vegetar' in category or 'vegan' in category:
+                    add_finding('signet_category_conflict', 'medium',
+                        f"LAMM-Signet auf {dish_record['category']}",
+                        {'action': 'verify_signet',
+                         'reason': f"Kategorie '{dish_record['category']}' passt nicht zu LAMM-Signet"})
+                else:
+                    add_finding('signet_keyword_conflict', 'low',
+                        "LAMM-Signet, aber kein Lamm in Beschreibung",
+                        {'action': 'verify_signet',
+                         'reason': "Kein Lamm-Keyword gefunden → Signet oder Beschreibung prüfen"})
+
+        elif signet == 'KREBSTIERE':
+            if not any(keyword in dish for keyword in KREBSTIERE_KEYWORDS):
+                if 'vegetar' in category or 'vegan' in category:
+                    add_finding('signet_category_conflict', 'medium',
+                        f"KREBSTIERE-Signet auf {dish_record['category']}",
+                        {'action': 'verify_signet',
+                         'reason': f"Kategorie '{dish_record['category']}' passt nicht zu KREBSTIERE-Signet"})
+                elif any(keyword in dish for keyword in FISCH_KEYWORDS) and not is_multi_option:
+                    add_finding('signet_keyword_conflict', 'medium',
+                        "KREBSTIERE-Signet, aber Fisch im Gericht",
+                        {'action': 'change_signet', 'suggested_signet': 'FISCH',
+                         'reason': "Fisch in Beschreibung → FISCH-Signet passender"})
+                else:
+                    add_finding('signet_keyword_conflict', 'low',
+                        "KREBSTIERE-Signet, aber kein Krebs-/Weichtier in Beschreibung",
+                        {'action': 'verify_signet',
+                         'reason': "Kein Krebs-/Weichtier-Keyword gefunden → Signet oder Beschreibung prüfen"})
+
+        elif signet == 'WILDFLEISCH':
+            if not any(keyword in dish for keyword in WILDFLEISCH_KEYWORDS):
+                if 'vegetar' in category or 'vegan' in category:
+                    add_finding('signet_category_conflict', 'medium',
+                        f"WILDFLEISCH-Signet auf {dish_record['category']}",
+                        {'action': 'verify_signet',
+                         'reason': f"Kategorie '{dish_record['category']}' passt nicht zu WILDFLEISCH-Signet"})
+                else:
+                    add_finding('signet_keyword_conflict', 'low',
+                        "WILDFLEISCH-Signet, aber kein Wild in Beschreibung",
+                        {'action': 'verify_signet',
+                         'reason': "Kein Wild-Keyword gefunden → Signet oder Beschreibung prüfen"})
 
         elif signet == 'RIND':
             if not any(keyword in dish for keyword in RIND_KEYWORDS):

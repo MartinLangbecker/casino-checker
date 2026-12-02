@@ -256,3 +256,90 @@ def test_allergen_conflicts_detects_all_kinds():
     conflicts = _allergen_conflicts({'g', 'c', 'd'})
     kinds = {kind for kind, _, _ in conflicts}
     assert kinds == {'dairy', 'egg', 'marine'}
+
+
+# --- Wildfleisch / Krebstiere -------------------------------------------------
+
+@pytest.mark.parametrize('dish,expected', [
+    ('hirschgulasch in preiselbeersoße', 'WILDFLEISCH'),
+    ('garnelen in knoblauchöl', 'KREBSTIERE'),
+    ('haselnussspätzle', None),
+    ('wildreis mit gemüse', None),
+])
+def test_signet_for_keyword_wild_and_krebstiere(dish, expected):
+    assert signet_for_keyword(dish) == expected
+
+
+def test_wildfleisch_signet_with_wild_keyword_no_conflict():
+    dish = make_dish(dish='Hirschgulasch in Preiselbeersoße', signets=['WILDFLEISCH'])
+    assert check_consistency(dish) == []
+
+
+def test_wildfleisch_signet_without_keyword_low_confidence():
+    dish = make_dish(dish='Gulasch mit Nudeln', signets=['WILDFLEISCH'])
+    findings = check_consistency(dish)
+    assert issue_types(findings) == {'signet_keyword_conflict'}
+    assert confidences(findings) == {'low'}
+
+
+def test_wildfleisch_signet_on_vegetarian_category():
+    dish = make_dish(dish='Gemüsepfanne', category='Vegetarisches Gericht', signets=['WILDFLEISCH'])
+    assert 'signet_category_conflict' in issue_types(check_consistency(dish))
+
+
+def test_krebstiere_signet_with_keyword_no_conflict():
+    dish = make_dish(dish='Garnelen mit Reis', signets=['KREBSTIERE'])
+    assert check_consistency(dish) == []
+
+
+def test_krebstiere_signet_with_fish_suggests_fisch():
+    dish = make_dish(dish='Lachsfilet mit Reis', signets=['KREBSTIERE'])
+    finding = check_consistency(dish)[0]
+    assert finding['recommendation']['suggested_signet'] == 'FISCH'
+
+
+def test_fisch_signet_with_shellfish_suggests_krebstiere():
+    dish = make_dish(dish='Garnelenpfanne', signets=['FISCH'])
+    finding = check_consistency(dish)[0]
+    assert finding['recommendation']['suggested_signet'] == 'KREBSTIERE'
+
+
+def test_vegetarisch_with_wild_keyword_suggests_wildfleisch():
+    dish = make_dish(dish='Hirschragout', signets=['VEGETARISCH'])
+    finding = check_consistency(dish)[0]
+    assert finding['recommendation']['suggested_signet'] == 'WILDFLEISCH'
+
+
+def test_marine_allergen_only_shellfish_suggests_krebstiere():
+    conflicts = _allergen_conflicts({'b'})
+    assert conflicts == [('marine', {'b'}, 'KREBSTIERE')]
+
+
+def test_fisch_krebstiere_signet_with_shellfish_no_conflict():
+    dish = make_dish(dish='Meeresfrüchte-Pfanne mit Reis', signets=['FISCH+KREBSTIERE'])
+    assert check_consistency(dish) == []
+
+
+def test_fisch_krebstiere_signet_without_keyword_low_confidence():
+    findings = check_consistency(make_dish(dish='Gemüsepfanne', signets=['FISCH+KREBSTIERE']))
+    assert issue_types(findings) == {'signet_keyword_conflict'}
+    assert confidences(findings) == {'low'}
+
+
+@pytest.mark.parametrize('signet,dish', [
+    ('SCHWEIN+GEFLÜGEL', 'Putenschnitzel mit Speck'),
+    ('RIND+GEFLÜGEL', 'Rindergulasch und Hähnchen'),
+    ('LAMM', 'Lammkeule mit Rosmarinkartoffeln'),
+])
+def test_new_signets_with_matching_keyword_no_conflict(signet, dish):
+    assert check_consistency(make_dish(dish=dish, signets=[signet])) == []
+
+
+@pytest.mark.parametrize('signet', ['SCHWEIN+GEFLÜGEL', 'RIND+GEFLÜGEL', 'LAMM'])
+def test_new_signets_without_keyword_low_confidence(signet):
+    findings = check_consistency(make_dish(dish='Gemüsepfanne', signets=[signet]))
+    assert confidences(findings) == {'low'}
+
+
+def test_flammkuchen_is_not_lamm():
+    assert signet_for_keyword('flammkuchen mit zwiebeln') is None
