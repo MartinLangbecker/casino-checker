@@ -19,7 +19,7 @@ import pdfplumber
 from pypdf import PdfReader
 
 from constants import SACHBEZUGSWERT
-from signet_classifier import classify_signet
+from signet_classifier import LOGO_MAX_SIZE, classify_signet
 
 WEEKDAYS = ['Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag', 'Sonntag']
 
@@ -309,6 +309,36 @@ def extract_page(page, image_data_dict):
     return results, None
 
 
+def signet_images(reader_page):
+    """Return {xobject_name: PIL.Image} for the page's signet-sized images.
+
+    Oversized images (page logos) are skipped before decoding: their JPX
+    streams take minutes to decode on the Raspberry Pi, and the classifier
+    discards them as LOGO anyway.
+    """
+    images = {}
+
+    def walk(resources):
+        xobjects = resources.get('/XObject') if resources else None
+        if not xobjects:
+            return
+        for name, ref in xobjects.items():
+            obj = ref.get_object()
+            subtype = obj.get('/Subtype')
+            if subtype == '/Form':
+                walk(obj.get('/Resources'))
+            elif subtype == '/Image':
+                if obj.get('/Width', 0) > LOGO_MAX_SIZE or obj.get('/Height', 0) > LOGO_MAX_SIZE:
+                    continue
+                try:
+                    images[name.lstrip('/')] = obj.decode_as_image()
+                except Exception:
+                    continue
+
+    walk(reader_page.get('/Resources'))
+    return images
+
+
 def extract_menu(pdf_path):
     """Extract full menu from all pages of a casino PDF.
 
@@ -325,8 +355,7 @@ def extract_menu(pdf_path):
         page = pdf.pages[page_idx]
 
         if page_idx < len(reader.pages):
-            image_data = {image.name.split('.')[0]: image.data
-                          for image in reader.pages[page_idx].images}
+            image_data = signet_images(reader.pages[page_idx])
         else:
             image_data = {}
 
